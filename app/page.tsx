@@ -1,8 +1,8 @@
 "use client";
-/* eslint-disable @next/next/no-img-element -- model results are data URLs or short-lived provider URLs. */
+/* eslint-disable @next/next/no-img-element -- model results are data URLs or provider URLs. */
 
 import { useMemo, useRef, useState } from "react";
-import type { ChangeEvent, KeyboardEvent } from "react";
+import type { ChangeEvent, DragEvent, KeyboardEvent } from "react";
 
 type Model = "gpt-image-2-all" | "gemini-3.1-flash-image-preview";
 type Message = {
@@ -13,39 +13,35 @@ type Message = {
   referenceNames?: string[];
   error?: boolean;
 };
-
 type ReferenceImage = {
   id: string;
   file: File;
   preview: string;
 };
 
+const starterMessage = "上传一张照片，告诉我想怎么改；也可以不传图片，直接描述你想创造的画面。";
 const examples = [
-  "一只戴黄色雨衣的小狗，在雨后的上海街头散步，电影感",
-  "把我们的旅行照变成温柔的日系杂志封面，保留人物五官",
-  "一张适合发朋友圈的春日野餐插画，奶油色和绿色为主",
-  "做一个简洁高级的产品海报，留出右侧文字空间",
+  "保留猫咪的长相，把背景换成开满紫色小花的山野",
+  "把这张旅行照调成晴朗通透的日系胶片风",
+  "人物和衣服不变，把场景换成蓝天草地的夏日公园",
+  "做一张清爽高级的产品海报，留出右侧文案空间",
 ];
-
-const modelOptions: { value: Model; label: string; description: string }[] = [
-  { value: "gpt-image-2-all", label: "GPT Image 2", description: "细节与文字更稳" },
-  { value: "gemini-3.1-flash-image-preview", label: "Gemini", description: "风格与创意更灵活" },
+const modelOptions: { value: Model; label: string; description: string; badge: string }[] = [
+  { value: "gpt-image-2-all", label: "GPT Image 2", description: "细节保留与文字表现更稳", badge: "精准" },
+  { value: "gemini-3.1-flash-image-preview", label: "Gemini", description: "风格变化与创意更灵活", badge: "灵感" },
 ];
 
 export default function Home() {
   const [model, setModel] = useState<Model>("gpt-image-2-all");
   const [prompt, setPrompt] = useState("");
   const [messages, setMessages] = useState<Message[]>([
-    {
-      id: 1,
-      role: "assistant",
-      text: "你好呀，我可以帮你把脑海里的画面变成图片。告诉我你想画什么，也可以直接点下面的灵感开始。",
-    },
+    { id: 1, role: "assistant", text: starterMessage },
   ]);
   const [isGenerating, setIsGenerating] = useState(false);
   const [referenceImages, setReferenceImages] = useState<ReferenceImage[]>([]);
-  const fileInputRef = useRef<HTMLInputElement>(null);
   const [showSettings, setShowSettings] = useState(true);
+  const [isDragging, setIsDragging] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [settings, setSettings] = useState({
     aspectRatio: "1:1",
     resolution: "1k",
@@ -67,7 +63,6 @@ export default function Home() {
         reject(new Error("只能上传图片文件。"));
         return;
       }
-
       const reader = new FileReader();
       reader.onerror = () => reject(new Error("图片读取失败，请重新选择。"));
       reader.onload = () => {
@@ -94,20 +89,42 @@ export default function Home() {
     });
   }
 
-  async function handleImageSelection(event: ChangeEvent<HTMLInputElement>) {
-    const selected = Array.from(event.target.files || []).slice(0, 6 - referenceImages.length);
-    event.target.value = "";
+  async function addFiles(files: File[]) {
+    const selected = files.slice(0, 6 - referenceImages.length);
     if (selected.length === 0) return;
-
     try {
       const prepared = await Promise.all(selected.map(prepareImage));
       setReferenceImages((current) => [
         ...current,
-        ...prepared.map((file) => ({ id: `${Date.now()}-${file.name}-${Math.random()}`, file, preview: URL.createObjectURL(file) })),
+        ...prepared.map((file) => ({
+          id: `${Date.now()}-${file.name}-${Math.random()}`,
+          file,
+          preview: URL.createObjectURL(file),
+        })),
       ]);
     } catch (error) {
-      setMessages((current) => [...current, { id: Date.now(), role: "assistant", error: true, text: error instanceof Error ? error.message : "图片读取失败，请重试。" }]);
+      setMessages((current) => [
+        ...current,
+        {
+          id: Date.now(),
+          role: "assistant",
+          error: true,
+          text: error instanceof Error ? error.message : "图片读取失败，请重试。",
+        },
+      ]);
     }
+  }
+
+  async function handleImageSelection(event: ChangeEvent<HTMLInputElement>) {
+    const selected = Array.from(event.target.files || []);
+    event.target.value = "";
+    await addFiles(selected);
+  }
+
+  function handleDrop(event: DragEvent<HTMLDivElement>) {
+    event.preventDefault();
+    setIsDragging(false);
+    void addFiles(Array.from(event.dataTransfer.files));
   }
 
   function removeReferenceImage(id: string) {
@@ -118,14 +135,28 @@ export default function Home() {
     });
   }
 
+  function startNewConversation() {
+    referenceImages.forEach((item) => URL.revokeObjectURL(item.preview));
+    setReferenceImages([]);
+    setMessages([{ id: Date.now(), role: "assistant", text: starterMessage }]);
+    setPrompt("");
+  }
+
   async function generateImage() {
     const cleanPrompt = prompt.trim();
     if (!cleanPrompt || isGenerating) return;
 
-    const userMessage: Message = { id: Date.now(), role: "user", text: cleanPrompt, referenceNames: referenceImages.map((item) => item.file.name) };
-    setMessages((current) => [...current, userMessage]);
-    setPrompt("");
     const imagesToSend = [...referenceImages];
+    setMessages((current) => [
+      ...current,
+      {
+        id: Date.now(),
+        role: "user",
+        text: cleanPrompt,
+        referenceNames: imagesToSend.map((item) => item.file.name),
+      },
+    ]);
+    setPrompt("");
     setReferenceImages([]);
     setIsGenerating(true);
 
@@ -137,18 +168,17 @@ export default function Home() {
       form.append("resolution", settings.resolution);
       form.append("quality", settings.quality);
       imagesToSend.forEach((item) => form.append("images", item.file, item.file.name));
-      const response = await fetch("/api/generate", {
-        method: "POST",
-        body: form,
-      });
+
+      const response = await fetch("/api/generate", { method: "POST", body: form });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || "生成失败，请稍后再试。");
+
       setMessages((current) => [
         ...current,
         {
           id: Date.now() + 1,
           role: "assistant",
-          text: `完成啦，使用的是 ${selectedModel.label}。你可以保存图片，或者继续告诉我想怎么调整。`,
+          text: `完成啦，使用的是 ${selectedModel.label}。可以直接保存，也可以把结果再次上传继续修改。`,
           images: result.images,
         },
       ]);
@@ -177,143 +207,252 @@ export default function Home() {
 
   return (
     <main className="app-shell">
-      <aside className="sidebar">
-        <div className="brand-row">
-          <div className="brand-mark">✦</div>
+      <div className="sky-glow" aria-hidden="true" />
+      <div className="meadow-glow" aria-hidden="true" />
+      <div className="flower-glow flower-one" aria-hidden="true" />
+      <div className="flower-glow flower-two" aria-hidden="true" />
+
+      <header className="site-header">
+        <div className="brand">
+          <div className="brand-mark" aria-hidden="true">晴</div>
           <div>
-            <div className="brand-name">画布 / Canvas</div>
-            <div className="brand-caption">给灵感一个出口</div>
+            <div className="brand-name">晴野图像工坊</div>
+            <div className="brand-caption">QINGYE AI STUDIO</div>
           </div>
         </div>
-
-        <div className="sidebar-section">
-          <div className="section-label">今天</div>
-          <button className="new-chat" onClick={() => setMessages([{ id: Date.now(), role: "assistant", text: "新的灵感已经准备好啦。你想从哪里开始？" }])}>
-            <span className="plus-icon">＋</span> 开始新的创作
-          </button>
-        </div>
-
-        <div className="sidebar-section recent-section">
-          <div className="section-label">最近的创作</div>
-          <button className="history-item active"><span className="history-dot peach" />雨后街角的小狗</button>
-          <button className="history-item"><span className="history-dot lavender" />春日野餐插画</button>
-          <button className="history-item"><span className="history-dot mint" />旅行杂志封面</button>
-        </div>
-
-        <div className="sidebar-footer">
-          <div className="status-line"><span className="status-dot" /> 接口已就绪</div>
-          <div className="footer-note">你的图片只会在生成时发送给模型<br />我们不会保存你的创作内容。</div>
-        </div>
-      </aside>
-
-      <section className="workspace">
-        <header className="topbar">
-          <div className="breadcrumb"><span>我的画布</span><span className="breadcrumb-slash">/</span><strong>新作品</strong></div>
+        <div className="header-actions">
+          <span className="api-status"><i /> 图像服务已连接</span>
+          <button className="ghost-button" onClick={startNewConversation}>＋ 新创作</button>
           <button className="settings-toggle" onClick={() => setShowSettings((value) => !value)}>
-            <span className="tune-icon">☷</span> {showSettings ? "收起设置" : "打开设置"}
+            {showSettings ? "收起设置" : "打开设置"}
           </button>
-        </header>
+        </div>
+      </header>
 
-        <div className="content-grid">
-          <div className="chat-column">
-            <div className="chat-scroll">
-              <div className="welcome-block">
-                <p className="eyebrow">AI IMAGE STUDIO <span>·</span> 01</p>
-                <h1>把想象，变成<br /><em>看得见的样子。</em></h1>
-                <p className="welcome-copy">像聊天一样描述画面。剩下的，交给我。</p>
+      <section className={`studio-layout ${showSettings ? "" : "settings-hidden"}`}>
+        <section className="conversation-card">
+          <div className="conversation-scroll">
+            <div className="welcome-block">
+              <div className="welcome-kicker"><span>✦</span> 为日常照片添一点想象</div>
+              <h1>把喜欢的照片，<br />变成<em>更喜欢的样子。</em></h1>
+              <p>上传照片后直接说想怎么改，或者从零描述一个画面。剩下的，交给 AI。</p>
+              <div className="feature-pills">
+                <span>保留人物与宠物特征</span>
+                <span>支持多图参考</span>
+                <span>生成后直接下载</span>
               </div>
+            </div>
 
-              <div className="message-list">
-                {messages.map((message) => (
-                  <div className={`message-row ${message.role}`} key={message.id}>
-                    {message.role === "assistant" && <div className="avatar assistant-avatar">✦</div>}
-                    <div className={`message-bubble ${message.error ? "error-bubble" : ""}`}>
-                      <p>{message.text}</p>
-                      {message.referenceNames && message.referenceNames.length > 0 && (
-                        <div className="message-references">
-                          {message.referenceNames.map((name) => <span key={name}>📎 {name}</span>)}
-                        </div>
-                      )}
-                      {message.images && (
-                        <div className={`image-grid count-${message.images.length}`}>
-                          {message.images.map((image, index) => (
-                            <div className="result-card" key={`${image.slice(0, 20)}-${index}`}>
-                              <img src={image} alt={`生成结果 ${index + 1}`} />
-                              <a className="download-button" href={image} download={`canvas-${Date.now()}-${index + 1}.png`} target="_blank" rel="noreferrer">
-                                ↓ 保存图片
+            <div className="message-list">
+              {messages.map((message) => (
+                <div className={`message-row ${message.role}`} key={message.id}>
+                  {message.role === "assistant" && <div className="avatar assistant-avatar">✦</div>}
+                  <div className={`message-bubble ${message.error ? "error-bubble" : ""}`}>
+                    <p>{message.text}</p>
+                    {message.referenceNames && message.referenceNames.length > 0 && (
+                      <div className="message-references">
+                        {message.referenceNames.map((name) => <span key={name}>图片 · {name}</span>)}
+                      </div>
+                    )}
+                    {message.images && (
+                      <div className={`image-grid count-${message.images.length}`}>
+                        {message.images.map((image, index) => (
+                          <div className="result-card" key={`${image.slice(0, 20)}-${index}`}>
+                            <img src={image} alt={`生成结果 ${index + 1}`} />
+                            <div className="result-overlay">
+                              <span>作品 {index + 1}</span>
+                              <a href={image} download={`qingye-${Date.now()}-${index + 1}.png`} target="_blank" rel="noreferrer">
+                                下载原图 ↓
                               </a>
                             </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                    {message.role === "user" && <div className="avatar user-avatar">我</div>}
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
-                ))}
-                {isGenerating && (
-                  <div className="message-row assistant">
-                    <div className="avatar assistant-avatar">✦</div>
-                    <div className="message-bubble loading-bubble"><span className="loading-orb" /><p>正在把你的想法画出来…</p></div>
-                  </div>
-                )}
-              </div>
+                  {message.role === "user" && <div className="avatar user-avatar">我</div>}
+                </div>
+              ))}
 
-              {messages.length === 1 && (
-                <div className="inspiration-block">
-                  <div className="subtle-label">不知道从哪里开始？试试这些</div>
-                  <div className="chips">
-                    {examples.map((example) => <button key={example} onClick={() => setPrompt(example)}>{example}</button>)}
+              {isGenerating && (
+                <div className="message-row assistant">
+                  <div className="avatar assistant-avatar">✦</div>
+                  <div className="message-bubble loading-bubble">
+                    <span className="loading-orb" />
+                    <p>正在把你的想法画出来，请稍等片刻…</p>
                   </div>
                 </div>
               )}
             </div>
 
-            <div className="composer-wrap">
-              <div className="composer">
-                <input ref={fileInputRef} className="file-input" type="file" accept="image/*" multiple onChange={handleImageSelection} />
-                {referenceImages.length > 0 && (
-                  <div className="reference-strip">
-                    {referenceImages.map((item) => (
-                      <div className="reference-thumb" key={item.id}>
-                        <img src={item.preview} alt={item.file.name} />
-                        <button type="button" onClick={() => removeReferenceImage(item.id)} aria-label={`移除 ${item.file.name}`}>×</button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-                <textarea value={prompt} onChange={(event) => setPrompt(event.target.value)} onKeyDown={handlePromptKeyDown} placeholder="描述你想生成的图片…" aria-label="图片描述" rows={3} />
-                <div className="composer-bottom">
-                  <button type="button" className="upload-button" onClick={() => fileInputRef.current?.click()} disabled={isGenerating || referenceImages.length >= 6}>📎 上传参考图</button>
-                  <span className="composer-hint">按 Enter 生成 · Shift + Enter 换行</span>
-                  <button className="generate-button" disabled={!prompt.trim() || isGenerating} onClick={() => void generateImage()}>
-                    {isGenerating ? "生成中…" : "生成图片"} <span>↗</span>
-                  </button>
+            {messages.length === 1 && (
+              <div className="inspiration-block">
+                <div className="subtle-label">试试这样说</div>
+                <div className="chips">
+                  {examples.map((example, index) => (
+                    <button key={example} onClick={() => setPrompt(example)}>
+                      <b>0{index + 1}</b>{example}
+                    </button>
+                  ))}
                 </div>
               </div>
-              <div className="composer-footnote">AI 生成的内容可能存在偏差，请在使用前检查图片。</div>
-            </div>
+            )}
           </div>
 
-          {showSettings && <aside className="settings-panel">
-            <div className="panel-heading"><div><p className="eyebrow">CREATIVE CONTROL</p><h2>生成设置</h2></div><span className="panel-number">02</span></div>
-            <div className="setting-group">
-              <div className="setting-title">选择模型 <span>ⓘ</span></div>
-              <div className="model-list">
-                {modelOptions.map((option) => <button className={`model-option ${model === option.value ? "selected" : ""}`} key={option.value} onClick={() => setModel(option.value)}><span className="radio-dot" /><span><strong>{option.label}</strong><small>{option.description}</small></span>{model === option.value && <b>✓</b>}</button>)}
+          <div className="composer-wrap">
+            <div
+              className={`composer ${isDragging ? "is-dragging" : ""}`}
+              onDragEnter={(event) => { event.preventDefault(); setIsDragging(true); }}
+              onDragOver={(event) => event.preventDefault()}
+              onDragLeave={() => setIsDragging(false)}
+              onDrop={handleDrop}
+            >
+              <input
+                ref={fileInputRef}
+                className="file-input"
+                type="file"
+                accept="image/*"
+                multiple
+                onChange={handleImageSelection}
+              />
+
+              {referenceImages.length > 0 && (
+                <div className="reference-strip">
+                  {referenceImages.map((item) => (
+                    <div className="reference-thumb" key={item.id}>
+                      <img src={item.preview} alt={item.file.name} />
+                      <button type="button" onClick={() => removeReferenceImage(item.id)} aria-label={`移除 ${item.file.name}`}>×</button>
+                    </div>
+                  ))}
+                  <button
+                    type="button"
+                    className="add-more-reference"
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={referenceImages.length >= 6}
+                  >
+                    ＋
+                  </button>
+                </div>
+              )}
+
+              <textarea
+                value={prompt}
+                onChange={(event) => setPrompt(event.target.value)}
+                onKeyDown={handlePromptKeyDown}
+                placeholder={referenceImages.length > 0 ? "告诉我想怎么修改这些图片…" : "描述想生成的画面，或先上传一张照片…"}
+                aria-label="图片创作要求"
+                rows={3}
+              />
+
+              <div className="composer-bottom">
+                <div className="composer-actions">
+                  <button
+                    type="button"
+                    className="upload-button"
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={isGenerating || referenceImages.length >= 6}
+                  >
+                    <span>＋</span> 上传图片
+                  </button>
+                  <span className="composer-hint">
+                    {referenceImages.length > 0 ? `已添加 ${referenceImages.length} 张参考图` : "也可以把图片拖到这里"}
+                  </span>
+                </div>
+                <button
+                  className="generate-button"
+                  disabled={!prompt.trim() || isGenerating}
+                  onClick={() => void generateImage()}
+                >
+                  {isGenerating ? "正在创作…" : referenceImages.length > 0 ? "开始改图" : "生成图片"}
+                  <span>→</span>
+                </button>
               </div>
             </div>
+            <div className="composer-footnote">按 Enter 发送，Shift + Enter 换行 · 图片仅在生成时发送给模型</div>
+          </div>
+        </section>
+
+        {showSettings && (
+          <aside className="settings-panel">
+            <div className="panel-heading">
+              <div>
+                <span className="panel-kicker">创作偏好</span>
+                <h2>这次想怎么画？</h2>
+              </div>
+              <span className="panel-spark">✦</span>
+            </div>
+
+            <div className="setting-group">
+              <div className="setting-title">选择模型</div>
+              <div className="model-list">
+                {modelOptions.map((option) => (
+                  <button
+                    className={`model-option ${model === option.value ? "selected" : ""}`}
+                    key={option.value}
+                    onClick={() => setModel(option.value)}
+                    aria-pressed={model === option.value}
+                  >
+                    <span className="model-symbol">{option.value.startsWith("gpt") ? "G" : "✦"}</span>
+                    <span className="model-copy">
+                      <strong>{option.label}</strong>
+                      <small>{option.description}</small>
+                    </span>
+                    <b>{option.badge}</b>
+                  </button>
+                ))}
+              </div>
+            </div>
+
             <div className="setting-divider" />
+
             <div className="setting-group">
               <div className="setting-title">画面比例</div>
               <div className="ratio-grid">
-                {["1:1", "4:3", "3:4", "16:9", "9:16"].map((ratio) => <button className={`ratio-option ${settings.aspectRatio === ratio ? "selected" : ""}`} key={ratio} onClick={() => updateSetting("aspectRatio", ratio)}><span className={`ratio-shape ratio-${ratio.replace(":", "-")}`} />{ratio}</button>)}
+                {["1:1", "4:3", "3:4", "16:9", "9:16"].map((ratio) => (
+                  <button
+                    className={`ratio-option ${settings.aspectRatio === ratio ? "selected" : ""}`}
+                    key={ratio}
+                    onClick={() => updateSetting("aspectRatio", ratio)}
+                    aria-pressed={settings.aspectRatio === ratio}
+                  >
+                    <span className={`ratio-shape ratio-${ratio.replace(":", "-")}`} />
+                    {ratio}
+                  </button>
+                ))}
               </div>
             </div>
-            <div className="setting-group inline-group"><label htmlFor="resolution">清晰度档位</label><select id="resolution" value={settings.resolution} onChange={(event) => updateSetting("resolution", event.target.value)}><option value="1k">1K · 日常使用</option><option value="2k">2K · 更清晰</option><option value="4k">4K · 超清</option></select></div>
-            <div className="setting-group inline-group"><label htmlFor="quality">质量档位</label><select id="quality" value={settings.quality} onChange={(event) => updateSetting("quality", event.target.value)}><option value="high">高质量</option><option value="medium">标准</option><option value="low">快速</option></select></div>
-            <div className="panel-tip"><span>✧</span><p>小提示：描述得越具体，结果越接近你的想法。可以说说主体、环境、光线和画面风格。</p></div>
-          </aside>}
-        </div>
+
+            <div className="select-grid">
+              <label>
+                <span>清晰度</span>
+                <select value={settings.resolution} onChange={(event) => updateSetting("resolution", event.target.value)}>
+                  <option value="1k">1K · 日常</option>
+                  <option value="2k">2K · 清晰</option>
+                  <option value="4k">4K · 超清</option>
+                </select>
+              </label>
+              <label>
+                <span>质量</span>
+                <select value={settings.quality} onChange={(event) => updateSetting("quality", event.target.value)}>
+                  <option value="high">高质量</option>
+                  <option value="medium">标准</option>
+                  <option value="low">快速</option>
+                </select>
+              </label>
+            </div>
+
+            <div className="panel-tip">
+              <span>小提示</span>
+              <p>改图时可以明确写“哪些要保留、哪些要变化”，比如：保留猫咪长相，只把背景换成花海。</p>
+            </div>
+
+            <div className="nature-signature" aria-hidden="true">
+              <span className="hill hill-back" />
+              <span className="hill hill-front" />
+              <span className="sun" />
+            </div>
+          </aside>
+        )}
       </section>
     </main>
   );
