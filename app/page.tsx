@@ -2,7 +2,7 @@
 /* eslint-disable @next/next/no-img-element -- model results are data URLs or provider URLs. */
 
 import { useMemo, useRef, useState } from "react";
-import type { ChangeEvent, DragEvent, KeyboardEvent } from "react";
+import type { ChangeEvent, ClipboardEvent, DragEvent, KeyboardEvent } from "react";
 
 type Model = "gpt-image-2-all" | "gemini-3.1-flash-image-preview";
 type Message = {
@@ -120,6 +120,19 @@ export default function Home() {
     const selected = Array.from(event.target.files || []);
     event.target.value = "";
     await addFiles(selected);
+  }
+
+  async function handlePromptPaste(event: ClipboardEvent<HTMLTextAreaElement>) {
+    const imageFiles = Array.from(event.clipboardData.items)
+      .filter((item) => item.kind === "file" && item.type.startsWith("image/"))
+      .map((item) => item.getAsFile())
+      .filter((file): file is File => Boolean(file));
+    if (imageFiles.length === 0) return;
+
+    event.preventDefault();
+    const pastedText = event.clipboardData.getData("text/plain");
+    if (pastedText) setPrompt((current) => `${current}${pastedText}`);
+    await addFiles(imageFiles);
   }
 
   function handleDrop(event: DragEvent<HTMLDivElement>) {
@@ -378,6 +391,7 @@ export default function Home() {
               <textarea
                 value={prompt}
                 onChange={(event) => setPrompt(event.target.value)}
+                onPaste={handlePromptPaste}
                 onKeyDown={handlePromptKeyDown}
                 placeholder={referenceImages.length > 0 ? "告诉我想怎么修改这些图片…" : "描述想生成的画面，或先上传一张照片…"}
                 aria-label="图片创作要求"
@@ -395,7 +409,7 @@ export default function Home() {
                     <span>＋</span> 上传图片
                   </button>
                   <span className="composer-hint">
-                    {referenceImages.length > 0 ? `已添加 ${referenceImages.length} 张参考图` : "也可以把图片拖到这里"}
+                    {referenceImages.length > 0 ? `已添加 ${referenceImages.length} 张参考图` : "支持 Ctrl + V 粘贴图片，也可以拖入"}
                   </span>
                 </div>
                 <button
