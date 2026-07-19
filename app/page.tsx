@@ -1,7 +1,7 @@
 "use client";
 /* eslint-disable @next/next/no-img-element -- model results are data URLs or provider URLs. */
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ChangeEvent, ClipboardEvent, DragEvent, KeyboardEvent } from "react";
 
 type Model = "gpt-image-2-all" | "gemini-3.1-flash-image-preview";
@@ -20,16 +20,64 @@ type ReferenceImage = {
 };
 
 const starterMessage = "上传一张照片，告诉我想怎么改；也可以不传图片，直接描述你想创造的画面。";
-const examples = [
-  "保留猫咪的长相，把背景换成开满紫色小花的山野",
-  "把这张旅行照调成晴朗通透的日系胶片风",
-  "人物和衣服不变，把场景换成蓝天草地的夏日公园",
-  "做一张清爽高级的产品海报，留出右侧文案空间",
-];
 const modelOptions: { value: Model; label: string; description: string; badge: string }[] = [
   { value: "gpt-image-2-all", label: "GPT Image 2", description: "细节保留与文字表现更稳", badge: "精准" },
   { value: "gemini-3.1-flash-image-preview", label: "Gemini", description: "风格变化与创意更灵活", badge: "灵感" },
 ];
+type HistoryRecord = {
+  id: string;
+  updatedAt: number;
+  messages: Message[];
+};
+
+const HISTORY_DB_NAME = "xiaojin-ai-paint-studio";
+const HISTORY_STORE_NAME = "conversations";
+const HISTORY_TTL = 7 * 24 * 60 * 60 * 1000;
+
+function openHistoryDb() {
+  return new Promise<IDBDatabase>((resolve, reject) => {
+    const request = indexedDB.open(HISTORY_DB_NAME, 1);
+    request.onupgradeneeded = () => request.result.createObjectStore(HISTORY_STORE_NAME, { keyPath: "id" });
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error || new Error("history-db-open-failed"));
+  });
+}
+
+async function loadRecentHistory() {
+  if (typeof indexedDB === "undefined") return [] as HistoryRecord[];
+  const db = await openHistoryDb();
+  return new Promise<HistoryRecord[]>((resolve, reject) => {
+    const records: HistoryRecord[] = [];
+    const transaction = db.transaction(HISTORY_STORE_NAME, "readwrite");
+    const store = transaction.objectStore(HISTORY_STORE_NAME);
+    const cursorRequest = store.openCursor();
+    const cutoff = Date.now() - HISTORY_TTL;
+    cursorRequest.onsuccess = () => {
+      const cursor = cursorRequest.result;
+      if (!cursor) {
+        db.close();
+        resolve(records.sort((a, b) => b.updatedAt - a.updatedAt));
+        return;
+      }
+      const record = cursor.value as HistoryRecord;
+      if (record.updatedAt >= cutoff) records.push(record);
+      else cursor.delete();
+      cursor.continue();
+    };
+    transaction.onerror = () => { db.close(); reject(transaction.error || new Error("history-db-read-failed")); };
+  });
+}
+
+async function saveHistory(record: HistoryRecord) {
+  if (typeof indexedDB === "undefined") return;
+  const db = await openHistoryDb();
+  return new Promise<void>((resolve, reject) => {
+    const transaction = db.transaction(HISTORY_STORE_NAME, "readwrite");
+    transaction.objectStore(HISTORY_STORE_NAME).put(record);
+    transaction.oncomplete = () => { db.close(); resolve(); };
+    transaction.onerror = () => { db.close(); reject(transaction.error || new Error("history-db-save-failed")); };
+  });
+}
 
 export default function Home() {
   const [model, setModel] = useState<Model>("gpt-image-2-all");
@@ -42,6 +90,10 @@ export default function Home() {
   const [showSettings, setShowSettings] = useState(true);
   const [isDragging, setIsDragging] = useState(false);
   const [copiedImageId, setCopiedImageId] = useState<string | null>(null);
+  const [conversationId, setConversationId] = useState(() => String(Date.now()));
+  const [historyItems, setHistoryItems] = useState<HistoryRecord[]>([]);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyReady, setHistoryReady] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [settings, setSettings] = useState({
     aspectRatio: "1:1",
@@ -53,6 +105,27 @@ export default function Home() {
     () => modelOptions.find((item) => item.value === model) ?? modelOptions[0],
     [model],
   );
+
+  useEffect(() => {
+    let cancelled = false;
+    void loadRecentHistory()
+      .then((records) => {
+        if (!cancelled) setHistoryItems(records);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (!cancelled) setHistoryReady(true);
+      });
+    return () => { cancelled = true; };
+  }, []);
+
+  useEffect(() => {
+    if (!historyReady || messages.length <= 1) return;
+    const record = { id: conversationId, updatedAt: Date.now(), messages };
+    void saveHistory(record)
+      .then(() => setHistoryItems((current) => [record, ...current.filter((item) => item.id !== record.id)].sort((a, b) => b.updatedAt - a.updatedAt)))
+      .catch(() => undefined);
+  }, [conversationId, historyReady, messages]);
 
   function updateSetting(key: keyof typeof settings, value: string) {
     setSettings((current) => ({ ...current, [key]: value }));
@@ -152,8 +225,18 @@ export default function Home() {
   function startNewConversation() {
     referenceImages.forEach((item) => URL.revokeObjectURL(item.preview));
     setReferenceImages([]);
+    setConversationId(String(Date.now()));
     setMessages([{ id: Date.now(), role: "assistant", text: starterMessage }]);
     setPrompt("");
+  }
+
+  function openConversation(record: HistoryRecord) {
+    referenceImages.forEach((item) => URL.revokeObjectURL(item.preview));
+    setReferenceImages([]);
+    setConversationId(record.id);
+    setMessages(record.messages);
+    setPrompt("");
+    setHistoryOpen(false);
   }
 
   async function copyImage(image: string, imageId: string) {
@@ -269,6 +352,7 @@ export default function Home() {
         </div>
         <div className="header-actions">
           <span className="api-status"><i /> 图像服务已连接</span>
+          <button className="ghost-button history-button" onClick={() => setHistoryOpen((value) => !value)}>历史会话</button>
           <button className="ghost-button" onClick={startNewConversation}>＋ 新创作</button>
           <button className="settings-toggle" onClick={() => setShowSettings((value) => !value)}>
             {showSettings ? "收起设置" : "打开设置"}
@@ -276,20 +360,36 @@ export default function Home() {
         </div>
       </header>
 
+      {historyOpen && (
+        <aside className="history-panel">
+          <div className="history-heading">
+            <div>
+              <span>最近 7 天</span>
+              <h2>历史会话</h2>
+            </div>
+            <button type="button" onClick={() => setHistoryOpen(false)} aria-label="关闭历史会话">×</button>
+          </div>
+          {historyItems.length === 0 ? (
+            <p className="history-empty">还没有保存的会话。</p>
+          ) : (
+            <div className="history-list">
+              {historyItems.map((record) => {
+                const preview = record.messages.find((message) => message.role === "user")?.text || "未命名会话";
+                return (
+                  <button type="button" className="history-item" key={record.id} onClick={() => openConversation(record)}>
+                    <strong>{preview}</strong>
+                    <small>{new Intl.DateTimeFormat("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }).format(record.updatedAt)}</small>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </aside>
+      )}
+
       <section className={`studio-layout ${showSettings ? "" : "settings-hidden"}`}>
         <section className="conversation-card">
           <div className="conversation-scroll">
-            <div className="welcome-block">
-              <div className="welcome-kicker"><span>✦</span> 欢迎来到小金的猫咪画坊</div>
-              <h1>把灵感交给我，<br />画出<em>你喜欢的样子。</em></h1>
-              <p>上传一张照片，告诉我想怎么改；也可以从一句话开始，和小金一起创造新画面。</p>
-              <div className="feature-pills">
-                <span>保留人物与宠物特征</span>
-                <span>支持多图参考</span>
-                <span>生成后直接下载</span>
-              </div>
-            </div>
-
             <div className="message-list">
               {messages.map((message) => (
                 <div className={`message-row ${message.role}`} key={message.id}>
@@ -338,18 +438,6 @@ export default function Home() {
               )}
             </div>
 
-            {messages.length === 1 && (
-              <div className="inspiration-block">
-                <div className="subtle-label">试试这样说</div>
-                <div className="chips">
-                  {examples.map((example, index) => (
-                    <button key={example} onClick={() => setPrompt(example)}>
-                      <b>0{index + 1}</b>{example}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
           </div>
 
           <div className="composer-wrap">
@@ -497,7 +585,7 @@ export default function Home() {
 
             <div className="panel-tip">
               <span>小提示</span>
-              <p>改图时可以明确写“哪些要保留、哪些要变化”，比如：保留猫咪长相，只把背景换成花海。</p>
+              <p>改图时可以写清楚“哪些要保留、哪些要变化”，效果会更稳定。</p>
             </div>
 
             <div className="nature-signature" aria-hidden="true">
