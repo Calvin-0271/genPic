@@ -41,6 +41,7 @@ export default function Home() {
   const [referenceImages, setReferenceImages] = useState<ReferenceImage[]>([]);
   const [showSettings, setShowSettings] = useState(true);
   const [isDragging, setIsDragging] = useState(false);
+  const [copiedImageId, setCopiedImageId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [settings, setSettings] = useState({
     aspectRatio: "1:1",
@@ -140,6 +141,39 @@ export default function Home() {
     setReferenceImages([]);
     setMessages([{ id: Date.now(), role: "assistant", text: starterMessage }]);
     setPrompt("");
+  }
+
+  async function copyImage(image: string, imageId: string) {
+    try {
+      const clipboard = navigator.clipboard;
+      const ClipboardItemConstructor = window.ClipboardItem;
+      if (!clipboard?.write || !ClipboardItemConstructor) {
+        throw new Error("clipboard-unavailable");
+      }
+
+      const response = await fetch(image);
+      if (!response.ok) throw new Error("image-fetch-failed");
+      const sourceBlob = await response.blob();
+      const mimeType = sourceBlob.type.startsWith("image/") ? sourceBlob.type : "image/png";
+      const blob = sourceBlob.type === mimeType
+        ? sourceBlob
+        : new Blob([sourceBlob], { type: mimeType });
+      await clipboard.write([new ClipboardItemConstructor({ [mimeType]: blob })]);
+      setCopiedImageId(imageId);
+      window.setTimeout(() => {
+        setCopiedImageId((current) => current === imageId ? null : current);
+      }, 1800);
+    } catch {
+      setMessages((current) => [
+        ...current,
+        {
+          id: Date.now(),
+          role: "assistant",
+          error: true,
+          text: "当前浏览器不允许直接复制图片，请点击“下载原图”后复制。",
+        },
+      ]);
+    }
   }
 
   async function generateImage() {
@@ -261,6 +295,12 @@ export default function Home() {
                             <img src={image} alt={`生成结果 ${index + 1}`} />
                             <div className="result-overlay">
                               <span>作品 {index + 1}</span>
+                              <button
+                                type="button"
+                                onClick={() => void copyImage(image, `${message.id}-${index}`)}
+                              >
+                                {copiedImageId === `${message.id}-${index}` ? "已复制 ✓" : "复制图片"}
+                              </button>
                               <a href={image} download={`qingye-${Date.now()}-${index + 1}.png`} target="_blank" rel="noreferrer">
                                 下载原图 ↓
                               </a>
