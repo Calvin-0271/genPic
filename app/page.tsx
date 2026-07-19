@@ -1,8 +1,8 @@
 "use client";
 /* eslint-disable @next/next/no-img-element -- model results are data URLs or short-lived provider URLs. */
 
-import { useMemo, useState } from "react";
-import type { KeyboardEvent } from "react";
+import { useMemo, useRef, useState } from "react";
+import type { ChangeEvent, KeyboardEvent } from "react";
 
 type Model = "gpt-image-2-all" | "gemini-3.1-flash-image-preview";
 type Message = {
@@ -10,7 +10,14 @@ type Message = {
   role: "assistant" | "user";
   text: string;
   images?: string[];
+  referenceNames?: string[];
   error?: boolean;
+};
+
+type ReferenceImage = {
+  id: string;
+  file: File;
+  preview: string;
 };
 
 const examples = [
@@ -36,6 +43,8 @@ export default function Home() {
     },
   ]);
   const [isGenerating, setIsGenerating] = useState(false);
+  const [referenceImages, setReferenceImages] = useState<ReferenceImage[]>([]);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [showSettings, setShowSettings] = useState(true);
   const [settings, setSettings] = useState({
     aspectRatio: "1:1",
@@ -52,20 +61,85 @@ export default function Home() {
     setSettings((current) => ({ ...current, [key]: value }));
   }
 
+  function prepareImage(file: File) {
+    return new Promise<File>((resolve, reject) => {
+      if (!file.type.startsWith("image/")) {
+        reject(new Error("只能上传图片文件。"));
+        return;
+      }
+
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error("图片读取失败，请重新选择。"));
+      reader.onload = () => {
+        const image = new Image();
+        image.onerror = () => reject(new Error("图片格式无法读取，请换一张图片。"));
+        image.onload = () => {
+          const maxEdge = 1600;
+          const scale = Math.min(1, maxEdge / Math.max(image.naturalWidth, image.naturalHeight));
+          const canvas = document.createElement("canvas");
+          canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+          canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+          canvas.getContext("2d")?.drawImage(image, 0, 0, canvas.width, canvas.height);
+          canvas.toBlob((blob) => {
+            if (!blob) {
+              reject(new Error("图片压缩失败，请重新选择。"));
+              return;
+            }
+            resolve(new File([blob], file.name.replace(/\.[^.]+$/, ".jpg"), { type: "image/jpeg" }));
+          }, "image/jpeg", 0.86);
+        };
+        image.src = String(reader.result);
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function handleImageSelection(event: ChangeEvent<HTMLInputElement>) {
+    const selected = Array.from(event.target.files || []).slice(0, 6 - referenceImages.length);
+    event.target.value = "";
+    if (selected.length === 0) return;
+
+    try {
+      const prepared = await Promise.all(selected.map(prepareImage));
+      setReferenceImages((current) => [
+        ...current,
+        ...prepared.map((file) => ({ id: `${Date.now()}-${file.name}-${Math.random()}`, file, preview: URL.createObjectURL(file) })),
+      ]);
+    } catch (error) {
+      setMessages((current) => [...current, { id: Date.now(), role: "assistant", error: true, text: error instanceof Error ? error.message : "图片读取失败，请重试。" }]);
+    }
+  }
+
+  function removeReferenceImage(id: string) {
+    setReferenceImages((current) => {
+      const target = current.find((item) => item.id === id);
+      if (target) URL.revokeObjectURL(target.preview);
+      return current.filter((item) => item.id !== id);
+    });
+  }
+
   async function generateImage() {
     const cleanPrompt = prompt.trim();
     if (!cleanPrompt || isGenerating) return;
 
-    const userMessage: Message = { id: Date.now(), role: "user", text: cleanPrompt };
+    const userMessage: Message = { id: Date.now(), role: "user", text: cleanPrompt, referenceNames: referenceImages.map((item) => item.file.name) };
     setMessages((current) => [...current, userMessage]);
     setPrompt("");
+    const imagesToSend = [...referenceImages];
+    setReferenceImages([]);
     setIsGenerating(true);
 
     try {
+      const form = new FormData();
+      form.append("model", model);
+      form.append("prompt", cleanPrompt);
+      form.append("aspectRatio", settings.aspectRatio);
+      form.append("resolution", settings.resolution);
+      form.append("quality", settings.quality);
+      imagesToSend.forEach((item) => form.append("images", item.file, item.file.name));
       const response = await fetch("/api/generate", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ model, prompt: cleanPrompt, ...settings }),
+        body: form,
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || "生成失败，请稍后再试。");
@@ -89,6 +163,7 @@ export default function Home() {
         },
       ]);
     } finally {
+      imagesToSend.forEach((item) => URL.revokeObjectURL(item.preview));
       setIsGenerating(false);
     }
   }
@@ -154,6 +229,11 @@ export default function Home() {
                     {message.role === "assistant" && <div className="avatar assistant-avatar">✦</div>}
                     <div className={`message-bubble ${message.error ? "error-bubble" : ""}`}>
                       <p>{message.text}</p>
+                      {message.referenceNames && message.referenceNames.length > 0 && (
+                        <div className="message-references">
+                          {message.referenceNames.map((name) => <span key={name}>📎 {name}</span>)}
+                        </div>
+                      )}
                       {message.images && (
                         <div className={`image-grid count-${message.images.length}`}>
                           {message.images.map((image, index) => (
@@ -190,8 +270,20 @@ export default function Home() {
 
             <div className="composer-wrap">
               <div className="composer">
+                <input ref={fileInputRef} className="file-input" type="file" accept="image/*" multiple onChange={handleImageSelection} />
+                {referenceImages.length > 0 && (
+                  <div className="reference-strip">
+                    {referenceImages.map((item) => (
+                      <div className="reference-thumb" key={item.id}>
+                        <img src={item.preview} alt={item.file.name} />
+                        <button type="button" onClick={() => removeReferenceImage(item.id)} aria-label={`移除 ${item.file.name}`}>×</button>
+                      </div>
+                    ))}
+                  </div>
+                )}
                 <textarea value={prompt} onChange={(event) => setPrompt(event.target.value)} onKeyDown={handlePromptKeyDown} placeholder="描述你想生成的图片…" aria-label="图片描述" rows={3} />
                 <div className="composer-bottom">
+                  <button type="button" className="upload-button" onClick={() => fileInputRef.current?.click()} disabled={isGenerating || referenceImages.length >= 6}>📎 上传参考图</button>
                   <span className="composer-hint">按 Enter 生成 · Shift + Enter 换行</span>
                   <button className="generate-button" disabled={!prompt.trim() || isGenerating} onClick={() => void generateImage()}>
                     {isGenerating ? "生成中…" : "生成图片"} <span>↗</span>

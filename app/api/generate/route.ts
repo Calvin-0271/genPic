@@ -1,5 +1,8 @@
 import { NextResponse } from "next/server";
 
+export const runtime = "nodejs";
+export const maxDuration = 300;
+
 type RequestBody = {
   model?: string;
   prompt?: string;
@@ -8,8 +11,16 @@ type RequestBody = {
   quality?: string;
 };
 
+const MAX_REFERENCE_IMAGES = 6;
+const MAX_REFERENCE_BYTES = 4 * 1024 * 1024;
+
 const baseUrl = () => (process.env.TUDOU_BASE_URL || "https://api.ai-tudou.net/v1").replace(/\/$/, "");
 const nativeBaseUrl = () => (process.env.TUDOU_NATIVE_BASE_URL || baseUrl().replace(/\/v1$/i, "")).replace(/\/$/, "");
+
+function imageDataUrl(value: unknown, mimeType = "image/png") {
+  if (typeof value !== "string") return null;
+  return value.startsWith("data:image/") ? value : `data:${mimeType};base64,${value}`;
+}
 
 function imageDataFromContent(content: unknown): string[] {
   const results: string[] = [];
@@ -19,7 +30,12 @@ function imageDataFromContent(content: unknown): string[] {
   return results;
 }
 
-type GeminiPart = { thought?: boolean; text?: string; inlineData?: { mimeType?: string; data?: string }; inline_data?: { mimeType?: string; data?: string } };
+type GeminiPart = {
+  thought?: boolean;
+  text?: string;
+  inlineData?: { mimeType?: string; data?: string };
+  inline_data?: { mimeType?: string; data?: string };
+};
 type GeminiResult = { candidates?: Array<{ content?: { parts?: GeminiPart[] } }> };
 
 function imageDataFromGemini(result: unknown): string[] {
@@ -28,7 +44,10 @@ function imageDataFromGemini(result: unknown): string[] {
   for (const part of parts) {
     if (part?.thought) continue;
     const inline = part?.inlineData || part?.inline_data;
-    if (inline?.data) images.push(`data:${inline.mimeType || "image/png"};base64,${inline.data}`);
+    if (inline?.data) {
+      const image = imageDataUrl(inline.data, inline.mimeType || "image/png");
+      if (image) images.push(image);
+    }
     if (typeof part?.text === "string") images.push(...imageDataFromContent(part.text));
   }
   return images;
@@ -42,46 +61,114 @@ function responseError(payload: unknown, fallback: string) {
   return fallback;
 }
 
-async function callProvider(body: RequestBody) {
-  const apiKey = process.env.TUDOU_API_KEY;
-  if (!apiKey) throw new Error("还没有配置土豆平台密钥。请在云端环境变量里填写 TUDOU_API_KEY。");
-  const isGpt = body.model === "gpt-image-2-all";
-  const resolution = String(body.resolution || "1k").toLowerCase();
-  const model = isGpt ? (process.env.TUDOU_GPT_IMAGE_MODEL || "gpt-image-2-all") : (resolution === "1k" ? (process.env.TUDOU_IMAGE_MODEL || "gemini-3.1-flash-image-preview") : `gemini-3.1-flash-image-preview-${resolution}`);
-  const headers = { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" };
-  const endpoint = isGpt ? (resolution === "4k" ? (process.env.TUDOU_GPT_IMAGE_ASYNC_ENDPOINT || `${baseUrl()}/images/generations/async`) : (process.env.TUDOU_GPT_IMAGE_ENDPOINT || `${baseUrl()}/images/generations`)) : (process.env.TUDOU_GEMINI_NATIVE_ENDPOINT || `${nativeBaseUrl()}/v1beta/models/${model}:generateContent`);
-  let payload: Record<string, unknown>;
+function valueOrUndefined(value: FormDataEntryValue | null) {
+  return typeof value === "string" && value.length > 0 ? value : undefined;
+}
 
-  if (isGpt) {
-    payload = { model, prompt: body.prompt, size: body.aspectRatio || "1:1", resolution, quality: body.quality || "high" };
-    payload = Object.fromEntries(Object.entries(payload).filter(([, value]) => value !== undefined));
-  } else {
-    payload = { contents: [{ role: "user", parts: [{ text: `${body.prompt}\n\n请直接生成图片，不要返回解释或文字。` }] }], generationConfig: { responseModalities: ["TEXT", "IMAGE"], imageConfig: { aspectRatio: body.aspectRatio || "1:1", imageSize: resolution.toUpperCase() } } };
+async function readRequest(request: Request) {
+  const contentType = request.headers.get("content-type") || "";
+  if (!contentType.includes("multipart/form-data")) {
+    return { body: await request.json() as RequestBody, files: [] as File[] };
   }
 
-  const response = await fetch(endpoint, { method: "POST", headers, body: JSON.stringify(payload), signal: AbortSignal.timeout(240_000) });
+  const form = await request.formData();
+  const files = form.getAll("images").filter((item): item is File => item instanceof File && item.size > 0);
+  return {
+    body: {
+      model: valueOrUndefined(form.get("model")),
+      prompt: valueOrUndefined(form.get("prompt")),
+      aspectRatio: valueOrUndefined(form.get("aspectRatio")),
+      resolution: valueOrUndefined(form.get("resolution")),
+      quality: valueOrUndefined(form.get("quality")),
+    },
+    files,
+  };
+}
+
+async function callProvider(body: RequestBody, files: File[]) {
+  const apiKey = process.env.TUDOU_API_KEY;
+  if (!apiKey) throw new Error("还没有配置土豆平台密钥，请在云端环境变量里填写 TUDOU_API_KEY。");
+  if (files.length > MAX_REFERENCE_IMAGES) throw new Error(`最多上传 ${MAX_REFERENCE_IMAGES} 张图片。`);
+  const totalBytes = files.reduce((sum, file) => sum + file.size, 0);
+  if (totalBytes > MAX_REFERENCE_BYTES) throw new Error("上传图片总大小不能超过 4MB，请换小一点的图片后重试。");
+  for (const file of files) {
+    if (!file.type.startsWith("image/")) throw new Error("只能上传图片文件。");
+  }
+
+  const isGpt = body.model === "gpt-image-2-all";
+  const resolution = String(body.resolution || "1k").toLowerCase();
+  const model = isGpt
+    ? (process.env.TUDOU_GPT_IMAGE_MODEL || "gpt-image-2-all")
+    : (resolution === "1k" ? (process.env.TUDOU_IMAGE_MODEL || "gemini-3.1-flash-image-preview") : `gemini-3.1-flash-image-preview-${resolution}`);
+  const headers = { Authorization: `Bearer ${apiKey}` };
+  const prompt = body.prompt?.trim() || "";
+  let response: Response;
+
+  if (isGpt && files.length > 0) {
+    const endpoint = process.env.TUDOU_GPT_IMAGE_EDIT_ENDPOINT || `${baseUrl()}/images/edits`;
+    const form = new FormData();
+    form.append("model", model);
+    form.append("prompt", prompt);
+    form.append("response_format", "b64_json");
+    form.append("size", body.aspectRatio || "1:1");
+    form.append("quality", body.quality || "high");
+    form.append("resolution", resolution);
+    for (const file of files) form.append("image", file, file.name || "reference-image.png");
+    response = await fetch(endpoint, { method: "POST", headers, body: form, signal: AbortSignal.timeout(240_000) });
+  } else {
+    const endpoint = isGpt
+      ? (resolution === "4k" ? (process.env.TUDOU_GPT_IMAGE_ASYNC_ENDPOINT || `${baseUrl()}/images/generations/async`) : (process.env.TUDOU_GPT_IMAGE_ENDPOINT || `${baseUrl()}/images/generations`))
+      : (process.env.TUDOU_GEMINI_NATIVE_ENDPOINT || `${nativeBaseUrl()}/v1beta/models/${model}:generateContent`);
+    let payload: Record<string, unknown>;
+
+    if (isGpt) {
+      payload = { model, prompt, size: body.aspectRatio || "1:1", resolution, quality: body.quality || "high" };
+    } else {
+      const imageParts = await Promise.all(files.map(async (file) => ({
+        inlineData: {
+          mimeType: file.type || "image/png",
+          data: Buffer.from(await file.arrayBuffer()).toString("base64"),
+        },
+      })));
+      const instruction = files.length > 0
+        ? `${prompt}\n\n请以用户上传的图片为参考进行修改，尽量保留主体身份和关键细节，直接返回生成图片，不要返回解释文字。`
+        : `${prompt}\n\n请直接生成图片，不要返回解释或文字。`;
+      payload = {
+        contents: [{ role: "user", parts: [...imageParts, { text: instruction }] }],
+        generationConfig: {
+          responseModalities: ["TEXT", "IMAGE"],
+          imageConfig: { aspectRatio: body.aspectRatio || "1:1", imageSize: resolution.toUpperCase() },
+        },
+      };
+    }
+    response = await fetch(endpoint, {
+      method: "POST",
+      headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(240_000),
+    });
+  }
+
   const result = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(responseError(result, `土豆平台返回了 ${response.status} 错误。`));
+  if (!response.ok) throw new Error(responseError(result, `土豆平台返回 ${response.status} 错误。`));
 
   const images: string[] = [];
-  if (isGpt && endpoint.endsWith("/async")) {
+  if (isGpt && files.length === 0 && resolution === "4k") {
     const taskId = result?.data?.id || result?.task_id || result?.id;
     if (!taskId) throw new Error("4K 图片任务已提交，但没有拿到 task_id。");
     const finalResult = await pollTask(taskId, apiKey);
     const taskImages = finalResult?.data?.result?.images || finalResult?.result?.images || [];
-    for (const item of taskImages) {
-      const url = Array.isArray(item?.url) ? item.url[0] : item?.url;
-      if (typeof url === "string") images.push(url);
-    }
+    for (const item of taskImages) if (typeof item?.url === "string") images.push(item.url);
   } else if (isGpt && Array.isArray(result?.data)) {
     for (const item of result.data) {
-      if (typeof item?.b64_json === "string") images.push(`data:image/png;base64,${item.b64_json}`);
+      const image = imageDataUrl(item?.b64_json, item?.mime_type || "image/png");
+      if (image) images.push(image);
       else if (typeof item?.url === "string") images.push(item.url);
     }
   }
   if (images.length === 0 && !isGpt) images.push(...imageDataFromGemini(result));
   if (images.length === 0 && result?.choices?.[0]?.message) images.push(...imageDataFromContent(result.choices[0].message.content));
-  if (images.length === 0) throw new Error("接口返回成功，但没有找到图片数据。请检查土豆平台的模型路由或返回格式。");
+  if (images.length === 0) throw new Error("接口返回成功，但没有找到图片数据，请检查土豆平台的模型路由或返回格式。");
   return images;
 }
 
@@ -96,17 +183,18 @@ async function pollTask(taskId: string, apiKey: string) {
     if (data?.status === "failed") throw new Error(data?.error?.message || "土豆平台图片任务失败。");
     await new Promise((resolve) => setTimeout(resolve, 4_000));
   }
-  throw new Error("图片生成等待时间较长，请稍后重新查看或降低清晰度。");
+  throw new Error("图片生成等待时间较长，请稍后重试或降低清晰度。");
 }
 
 export async function POST(request: Request) {
   try {
-    const body = await request.json() as RequestBody;
-    if (!body.prompt?.trim()) return NextResponse.json({ error: "请先描述你想生成的图片。" }, { status: 400 });
-    const images = await callProvider(body);
+    const { body, files } = await readRequest(request);
+    if (!body.prompt?.trim()) return NextResponse.json({ error: "请先写下你想怎么生成或修改图片。" }, { status: 400 });
+    const images = await callProvider(body, files);
     return NextResponse.json({ images });
   } catch (error) {
     const message = error instanceof Error ? error.message : "生成失败，请稍后再试。";
-    return NextResponse.json({ error: message }, { status: 500 });
+    const status = /上传|只能|最多|大小|请先/.test(message) ? 400 : 500;
+    return NextResponse.json({ error: message }, { status });
   }
 }
