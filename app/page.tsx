@@ -94,6 +94,7 @@ export default function Home() {
   const [historyItems, setHistoryItems] = useState<HistoryRecord[]>([]);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historyReady, setHistoryReady] = useState(false);
+  const [tudouApiKey, setTudouApiKey] = useState("");
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [settings, setSettings] = useState({
     aspectRatio: "1:1",
@@ -299,7 +300,11 @@ export default function Home() {
       form.append("quality", settings.quality);
       imagesToSend.forEach((item) => form.append("images", item.file, item.file.name));
 
-      const response = await fetch("/api/generate", { method: "POST", body: form });
+      const response = await fetch("/api/generate", {
+        method: "POST",
+        headers: tudouApiKey.trim() ? { "X-Tudou-Api-Key": tudouApiKey.trim() } : undefined,
+        body: form,
+      });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || "生成失败，请稍后再试。");
 
@@ -324,6 +329,7 @@ export default function Home() {
       ]);
     } finally {
       imagesToSend.forEach((item) => URL.revokeObjectURL(item.preview));
+      setTudouApiKey("");
       setIsGenerating(false);
     }
   }
@@ -502,7 +508,7 @@ export default function Home() {
                 </div>
                 <button
                   className="generate-button"
-                  disabled={!prompt.trim() || isGenerating}
+                  disabled={!prompt.trim() || !tudouApiKey.trim() || isGenerating}
                   onClick={() => void generateImage()}
                 >
                   {isGenerating ? "正在创作…" : referenceImages.length > 0 ? "开始改图" : "生成图片"}
@@ -523,6 +529,25 @@ export default function Home() {
               </div>
               <span className="panel-spark">✦</span>
             </div>
+
+            <div className="setting-group">
+              <div className="setting-title">本次使用的土豆密钥</div>
+              <div className="api-key-field">
+                <input
+                  type="password"
+                  value={tudouApiKey}
+                  onChange={(event) => setTudouApiKey(event.target.value)}
+                  placeholder="粘贴 TUDOU API Key"
+                  autoComplete="off"
+                  spellCheck={false}
+                  aria-label="本次使用的土豆 API Key"
+                />
+                <span aria-hidden="true">•••</span>
+              </div>
+              <p className="api-key-note">只在本次打开页面期间保存在内存中，不写入 GitHub、历史会话或浏览器存储。</p>
+            </div>
+
+            <div className="setting-divider" />
 
             <div className="setting-group">
               <div className="setting-title">选择模型</div>

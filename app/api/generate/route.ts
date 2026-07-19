@@ -85,9 +85,10 @@ async function readRequest(request: Request) {
   };
 }
 
-async function callProvider(body: RequestBody, files: File[]) {
-  const apiKey = process.env.TUDOU_API_KEY;
-  if (!apiKey) throw new Error("还没有配置土豆平台密钥，请在云端环境变量里填写 TUDOU_API_KEY。");
+async function callProvider(body: RequestBody, files: File[], requestApiKey?: string) {
+  // Prefer the key supplied for this request. It is intentionally never persisted.
+  const apiKey = requestApiKey?.trim() || process.env.TUDOU_API_KEY;
+  if (!apiKey) throw new Error("请先在页面右侧粘贴土豆 API Key，再点击生成图片。");
   if (files.length > MAX_REFERENCE_IMAGES) throw new Error(`最多上传 ${MAX_REFERENCE_IMAGES} 张图片。`);
   const totalBytes = files.reduce((sum, file) => sum + file.size, 0);
   if (totalBytes > MAX_REFERENCE_BYTES) throw new Error("上传图片总大小不能超过 4MB，请换小一点的图片后重试。");
@@ -190,7 +191,8 @@ export async function POST(request: Request) {
   try {
     const { body, files } = await readRequest(request);
     if (!body.prompt?.trim()) return NextResponse.json({ error: "请先写下你想怎么生成或修改图片。" }, { status: 400 });
-    const images = await callProvider(body, files);
+    const requestApiKey = request.headers.get("x-tudou-api-key") || undefined;
+    const images = await callProvider(body, files, requestApiKey);
     return NextResponse.json({ images });
   } catch (error) {
     const message = error instanceof Error ? error.message : "生成失败，请稍后再试。";
