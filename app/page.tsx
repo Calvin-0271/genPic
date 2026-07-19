@@ -261,10 +261,10 @@ export default function Home() {
 
       <header className="site-header">
         <div className="brand">
-          <div className="brand-mark" aria-hidden="true">晴</div>
+          <div className="brand-mark" aria-hidden="true">小金</div>
           <div>
-            <div className="brand-name">晴野图像工坊</div>
-            <div className="brand-caption">QINGYE AI STUDIO</div>
+            <div className="brand-name">小金的AI画坊</div>
+            <div className="brand-caption">XIAOJIN AI PAINT STUDIO</div>
           </div>
         </div>
         <div className="header-actions">
@@ -280,9 +280,9 @@ export default function Home() {
         <section className="conversation-card">
           <div className="conversation-scroll">
             <div className="welcome-block">
-              <div className="welcome-kicker"><span>✦</span> 为日常照片添一点想象</div>
-              <h1>把喜欢的照片，<br />变成<em>更喜欢的样子。</em></h1>
-              <p>上传照片后直接说想怎么改，或者从零描述一个画面。剩下的，交给 AI。</p>
+              <div className="welcome-kicker"><span>✦</span> 欢迎来到小金的猫咪画坊</div>
+              <h1>把灵感交给我，<br />画出<em>你喜欢的样子。</em></h1>
+              <p>上传一张照片，告诉我想怎么改；也可以从一句话开始，和小金一起创造新画面。</p>
               <div className="feature-pills">
                 <span>保留人物与宠物特征</span>
                 <span>支持多图参考</span>

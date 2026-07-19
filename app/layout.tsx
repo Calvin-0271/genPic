@@ -8,20 +8,20 @@ const siteUrl = process.env.NEXT_PUBLIC_SITE_URL
 
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
-  title: "晴野图像工坊 · AI 生图与改图",
-  description: "上传照片，告诉 AI 想怎么改；也可以从一句话开始创造新画面。",
+  title: "小金的AI画坊 · AI 生图与改图",
+  description: "上传照片，告诉小金想怎么改；也可以从一句话开始创造新画面。",
   icons: { icon: "/favicon.svg", shortcut: "/favicon.svg" },
   openGraph: {
-    title: "晴野图像工坊",
-    description: "上传照片，告诉 AI 想怎么改。",
+    title: "小金的AI画坊",
+    description: "上传照片，告诉小金想怎么改。",
     type: "website",
-    images: [{ url: "/og.png", width: 1731, height: 909, alt: "晴野图像工坊" }],
+    images: [{ url: "/cats-bg.png", width: 1731, height: 909, alt: "小金的AI画坊" }],
   },
   twitter: {
     card: "summary_large_image",
-    title: "晴野图像工坊",
+    title: "小金的AI画坊",
     description: "AI 生图与改图",
-    images: ["/og.png"],
+    images: ["/cats-bg.png"],
   },
 };
 
