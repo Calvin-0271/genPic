@@ -176,23 +176,25 @@ button:focus-visible, textarea:focus-visible, select:focus-visible, a:focus-visi
 .conversation-card, .settings-panel {
   border: 1px solid rgba(154, 105, 61, 0.13);
   box-shadow: var(--shadow);
-  backdrop-filter: blur(26px);
 }
 .conversation-card {
+  position: relative;
   min-width: 0;
   min-height: 0;
   display: flex;
   flex-direction: column;
   overflow: hidden;
   border-radius: 28px;
-  background: rgba(255, 252, 247, 0.28);
-  backdrop-filter: blur(14px);
+  background: rgba(255, 252, 247, 0.7);
 }
 .conversation-scroll {
   flex: 1;
   min-height: 0;
   overflow: auto;
   padding: clamp(34px, 4vw, 62px) clamp(26px, 6vw, 92px) 28px;
+  background:
+    linear-gradient(180deg, rgba(255, 252, 247, 0.12) 0%, rgba(255, 252, 247, 0.04) 62%, rgba(255, 252, 247, 0.2) 100%),
+    url("/cats-bg.png") center bottom / 100% auto no-repeat;
   scrollbar-width: thin;
   scrollbar-color: rgba(195, 145, 82, 0.24) transparent;
 }
@@ -455,7 +457,7 @@ button:focus-visible, textarea:focus-visible, select:focus-visible, a:focus-visi
   overflow: auto;
   padding: 28px 23px 0;
   border-radius: 28px;
-  background: rgba(255, 249, 241, 0.46);
+  background: rgba(255, 249, 241, 0.94);
 }
 .panel-heading { display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: 28px; }
 .panel-kicker { color: #ad8b73; font-size: 9px; letter-spacing: 0.15em; }
