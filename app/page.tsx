@@ -3,6 +3,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ChangeEvent, ClipboardEvent, DragEvent, KeyboardEvent } from "react";
+import { generateWithTudou } from "./tudou-client";
 
 type Model = "gpt-image-2-all" | "gemini-3.1-flash-image-preview";
 type Message = {
@@ -292,21 +293,15 @@ export default function Home() {
     setIsGenerating(true);
 
     try {
-      const form = new FormData();
-      form.append("model", model);
-      form.append("prompt", cleanPrompt);
-      form.append("aspectRatio", settings.aspectRatio);
-      form.append("resolution", settings.resolution);
-      form.append("quality", settings.quality);
-      imagesToSend.forEach((item) => form.append("images", item.file, item.file.name));
-
-      const response = await fetch("/api/generate", {
-        method: "POST",
-        headers: tudouApiKey.trim() ? { "X-Tudou-Api-Key": tudouApiKey.trim() } : undefined,
-        body: form,
+      const images = await generateWithTudou({
+        apiKey: tudouApiKey,
+        model,
+        prompt: cleanPrompt,
+        aspectRatio: settings.aspectRatio,
+        resolution: settings.resolution,
+        quality: settings.quality,
+        files: imagesToSend.map((item) => item.file),
       });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error || "生成失败，请稍后再试。");
 
       setMessages((current) => [
         ...current,
@@ -314,7 +309,7 @@ export default function Home() {
           id: Date.now() + 1,
           role: "assistant",
           text: `完成啦，使用的是 ${selectedModel.label}。可以直接保存，也可以把结果再次上传继续修改。`,
-          images: result.images,
+          images,
         },
       ]);
     } catch (error) {
