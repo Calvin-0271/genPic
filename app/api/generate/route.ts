@@ -87,7 +87,7 @@ async function readRequest(request: Request) {
 
 async function callProvider(body: RequestBody, files: File[], requestApiKey?: string) {
   // Prefer the key supplied for this request. It is intentionally never persisted.
-  const apiKey = requestApiKey?.trim() || process.env.TUDOU_API_KEY;
+  const apiKey = requestApiKey?.trim();
   if (!apiKey) throw new Error("请先在页面右侧粘贴土豆 API Key，再点击生成图片。");
   if (files.length > MAX_REFERENCE_IMAGES) throw new Error(`最多上传 ${MAX_REFERENCE_IMAGES} 张图片。`);
   const totalBytes = files.reduce((sum, file) => sum + file.size, 0);
