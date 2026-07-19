@@ -37,9 +37,10 @@ button:focus-visible, textarea:focus-visible, select:focus-visible, a:focus-visi
   min-height: 100vh;
   overflow: hidden;
   background:
-    linear-gradient(90deg, rgba(255, 249, 239, 0.8) 0%, rgba(255, 251, 245, 0.66) 46%, rgba(255, 247, 237, 0.76) 100%),
+    linear-gradient(90deg, rgba(255, 249, 239, 0.38) 0%, rgba(255, 251, 245, 0.24) 46%, rgba(255, 247, 237, 0.34) 100%),
     url("/cats-bg.png") center top / cover fixed no-repeat;
 }
+.sky-glow, .meadow-glow, .flower-glow { display: none; }
 .sky-glow {
   position: fixed;
   z-index: 0;
@@ -184,7 +185,8 @@ button:focus-visible, textarea:focus-visible, select:focus-visible, a:focus-visi
   flex-direction: column;
   overflow: hidden;
   border-radius: 28px;
-  background: rgba(255, 252, 247, 0.64);
+  background: rgba(255, 252, 247, 0.28);
+  backdrop-filter: blur(14px);
 }
 .conversation-scroll {
   flex: 1;
@@ -453,7 +455,7 @@ button:focus-visible, textarea:focus-visible, select:focus-visible, a:focus-visi
   overflow: auto;
   padding: 28px 23px 0;
   border-radius: 28px;
-  background: rgba(255, 249, 241, 0.72);
+  background: rgba(255, 249, 241, 0.46);
 }
 .panel-heading { display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: 28px; }
 .panel-kicker { color: #ad8b73; font-size: 9px; letter-spacing: 0.15em; }
